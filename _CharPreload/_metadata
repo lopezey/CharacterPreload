@@ -1,0 +1,13 @@
+{
+  "name": "CharPreload",
+  "friendly_name": "Character Preload",
+  "description": "Loads the custom characters you usually pick in the background while the character select screen is open, so picking them is instant. Cleans up character caches the game flags as broken on the next launch (replaces CacheReset). Settings in Mod Options.",
+  "author": "lopezey",
+  "version": "1.0",
+  "link": "",
+  "id": "char_preload",
+  "overwrites": false,
+  "requires": [""],
+  "priority": 0,
+  "client_side": true
+}

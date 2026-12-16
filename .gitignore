@@ -1,0 +1,6 @@
+# built mod
+*.zip
+
+# test sandbox (normally in %TEMP%)
+tests/.sandbox/
+__pycache__/
