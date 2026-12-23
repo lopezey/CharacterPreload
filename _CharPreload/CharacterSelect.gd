@@ -40,14 +40,32 @@ var _pl_n_loaded = 0
 var _pl_n_over = 0
 var _pl_n_uncached = 0
 
+# A load needs the main thread to keep running frames, so the main thread must
+# never sit waiting for a load that is still running: the game froze when it did
+# (Back button or closing the window during a background load).
+const PL_QUIT_TIMEOUT = 20.0
+var _pl_parked_thread = null # load thread finishing on its own while this screen is away
+var _pl_quit_app = false # the window was closed during a load: quit once it is done
+var _pl_quit_wait = 0.0
+
 
 func _ready():
 	_pl_main_tid = OS.get_thread_caller_id()
 
 
-func _process(_delta):
+func _enter_tree():
+	_pl_unpark()
+
+
+func _process(delta):
 	if _pl_main_tid == -1:
 		_pl_main_tid = OS.get_thread_caller_id()
+	if _pl_quit_app:
+		_pl_quit_wait += delta
+		if not _pl_worker_busy() or _pl_quit_wait > PL_QUIT_TIMEOUT:
+			_pl_quit_app = false
+			_pl_quit_app_now()
+		return
 	if not loaded_mods:
 		return
 	if not is_visible_in_tree() or _pl_online():
@@ -71,10 +89,43 @@ func _process(_delta):
 func _notification(what):
 	if what == NOTIFICATION_WM_QUIT_REQUEST:
 		_pl_cancel_bg()
+		# closing waits for the load thread: let the running load finish first
+		if _pl_worker_busy() and not _pl_quit_app:
+			Engine.get_main_loop().set_auto_accept_quit(false)
+			_pl_quit_app = true
+			_pl_quit_wait = 0.0
 
 
+# Runs before the game's _exit_tree, which waits for the load thread. Global.reload
+# (the Back button) takes this screen out and keeps it for the next visit, so a
+# running load can finish on its own instead; the thread is taken back on return.
 func _exit_tree():
 	_pl_cancel_bg()
+	if _pl_worker_busy() and _pl_kept_by_reload():
+		_pl_parked_thread = loadThread
+		loadThread = null
+
+
+func _pl_kept_by_reload():
+	return "reloading" in Global and Global.reloading \
+			and "character_select_node" in Global and Global.character_select_node == self
+
+
+func _pl_unpark():
+	if _pl_parked_thread != null and loadThread == null:
+		loadThread = _pl_parked_thread
+		_pl_parked_thread = null
+
+
+func _pl_worker_busy():
+	_pl_lock.lock()
+	var busy = loadThread != null and loadThread.is_active() and not _load_worker_done
+	_pl_lock.unlock()
+	return busy
+
+
+func _pl_quit_app_now():
+	Engine.get_main_loop().quit()
 
 
 ## Load queue ##
@@ -101,6 +152,7 @@ func start_char_load(index, hideName = false, button = null):
 
 
 func _pl_ensure_worker():
+	_pl_unpark()
 	_pl_lock.lock()
 	if loadThread != null and loadThread.is_active() and not _load_worker_done:
 		_pl_lock.unlock()
