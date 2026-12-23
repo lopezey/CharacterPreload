@@ -24,7 +24,7 @@ var _pl_main_tid = -1
 var _pl_started = false # this visit's background loads were queued
 var _pl_bg_running = false # the load thread is on a background job
 var _pl_fg_running = false # the load thread is on a job someone waits for
-var _pl_bg_fighters = {} # fighters whose background load is still to finish
+var _pl_unfinished = 0 # loads done on the load thread that the main thread still has to finish
 var _pl_hold_text = "" # loading label text to keep while background jobs run
 var _pl_quiet = false
 var _pl_broken_seen = {}
@@ -47,6 +47,7 @@ const PL_QUIT_TIMEOUT = 20.0
 var _pl_parked_thread = null # load thread finishing on its own while this screen is away
 var _pl_quit_app = false # the window was closed during a load: quit once it is done
 var _pl_quit_wait = 0.0
+var _pl_quit_call = [] # the quit button's own handler, when that is what we're holding back
 
 
 func _ready():
@@ -55,6 +56,31 @@ func _ready():
 
 func _enter_tree():
 	_pl_unpark()
+	call_deferred("_pl_take_quit_button")
+
+
+# The main menu's quit button closes the game at once, which waits for the load
+# thread: after Back during a load, let that load finish first.
+func _pl_take_quit_button():
+	if not is_inside_tree() or owner == null:
+		return
+	var button = owner.get_node_or_null("%QuitProgramButton")
+	if button == null:
+		return
+	for c in button.get_signal_connection_list("pressed"):
+		if c.method == "_on_quit_program_button_pressed" and c.target != self:
+			button.disconnect("pressed", c.target, c.method)
+			button.connect("pressed", self, "_pl_quit_button_pressed", [c.target, c.method])
+
+
+func _pl_quit_button_pressed(target, method):
+	_pl_cancel_bg()
+	if _pl_worker_busy():
+		_pl_quit_call = [target, method]
+		_pl_quit_app = true
+		_pl_quit_wait = 0.0
+	else:
+		target.call(method)
 
 
 func _process(delta):
@@ -68,6 +94,8 @@ func _process(delta):
 		return
 	if not loaded_mods:
 		return
+	if buffer_go:
+		_pl_wait_worker() # the game's own _process is about to wait for it
 	if not is_visible_in_tree() or _pl_online():
 		if _pl_started:
 			_pl_cancel_bg()
@@ -104,6 +132,17 @@ func _exit_tree():
 	if _pl_worker_busy() and _pl_kept_by_reload():
 		_pl_parked_thread = loadThread
 		loadThread = null
+	else:
+		_pl_wait_worker()
+
+
+# For the waits that can't be put off. The load thread hands its textures to the main
+# thread, so the main thread has to keep taking them or both sides wait forever.
+func _pl_wait_worker():
+	var from = OS.get_ticks_msec()
+	while _pl_worker_busy() and OS.get_ticks_msec() - from < PL_QUIT_TIMEOUT * 1000:
+		VisualServer.force_sync()
+		OS.delay_msec(1)
 
 
 func _pl_kept_by_reload():
@@ -125,14 +164,26 @@ func _pl_worker_busy():
 
 
 func _pl_quit_app_now():
+	if _pl_quit_call.size() == 2 and is_instance_valid(_pl_quit_call[0]):
+		_pl_quit_call[0].call(_pl_quit_call[1])
+		return
 	Engine.get_main_loop().quit()
+
+
+# A background load that just started marks the game as loading until our next
+# frame, and the game ignores clicks while that is set.
+func _on_button_pressed(button):
+	if _pl_bg_running and not _pl_user_waiting():
+		currentlyLoading = false
+	._on_button_pressed(button)
 
 
 ## Load queue ##
 
 # Same as the game's, but a pick goes ahead of background jobs, and the queue is
 # locked because the main thread now also removes jobs from it.
-func start_char_load(index, hideName = false, button = null):
+# request is the game's number for this click: it ignores a load whose click was replaced by a newer one.
+func start_char_load(index, hideName = false, button = null, request = -1):
 	if button == null:
 		# replays and online loads wait for the whole queue to settle
 		_pl_cancel_bg()
@@ -143,7 +194,7 @@ func start_char_load(index, hideName = false, button = null):
 		if _pl_is_bg(_load_queue[i]):
 			at = i
 			break
-	_load_queue.insert(at, [index, hideName, button])
+	_load_queue.insert(at, [index, hideName, button, request])
 	if button != null and OS.get_thread_caller_id() == _pl_main_tid:
 		currentlyLoading = true
 		_pl_hold_text = loadingText
@@ -170,7 +221,8 @@ func _pl_ensure_worker():
 
 func loads_settled():
 	_pl_lock.lock()
-	var settled = _load_queue.size() == 0 and _load_worker_done and _load_finishes_pending == 0
+	var settled = _load_queue.size() == 0 and _load_worker_done \
+			and _load_finishes_pending == 0 and _pl_unfinished == 0
 	_pl_lock.unlock()
 	return settled
 
@@ -206,17 +258,16 @@ func _load_queue_worker(_unused = null):
 				_pl_n_over += 1
 				continue
 
-		var miss = loadListChar(job[0], job[1])
+		# only prepares it: buttons and the loaded list are the main thread's job
+		var miss = _prepare_list_char(job[0], job[1])
 		var capped = _loaded_char_capped
 		var loaded_scene = null
 		if miss == []:
 			loaded_scene = _instance_loaded_char(_loaded_char_packed, _loaded_char_path, curFighter)
 		_pl_lock.lock()
-		if bg:
-			_pl_bg_fighters[curFighter] = true
-		_load_finishes_pending += 1
+		_pl_unfinished += 1
 		_pl_lock.unlock()
-		call_deferred("_finish_char_load", job[2], miss, loaded_scene, _loaded_char_path, curFighter, capped)
+		call_deferred("_pl_finish_job", bg, job[2], miss, loaded_scene, _loaded_char_path, curFighter, capped, -1 if bg else job[3])
 		if miss == []:
 			if bg:
 				_pl_n_loaded += 1
@@ -225,16 +276,16 @@ func _load_queue_worker(_unused = null):
 			_pl_add_spent(fighter, cost)
 
 
-func _finish_char_load(button, miss, loaded_scene, char_path, fighter, capped = false):
-	var bg = false
-	if button == null:
-		_pl_lock.lock()
-		bg = _pl_bg_fighters.has(fighter)
-		_pl_bg_fighters.erase(fighter)
-		_pl_lock.unlock()
+# Main thread. The game's _finish_char_load takes one off _load_finishes_pending,
+# so it's added here: the load thread must not change that count at the same time.
+func _pl_finish_job(bg, button, miss, loaded_scene, char_path, fighter, capped, request):
+	_load_finishes_pending += 1
 	_pl_quiet = bg
-	._finish_char_load(button, miss, loaded_scene, char_path, fighter, capped)
+	_finish_char_load(button, miss, loaded_scene, char_path, fighter, capped, request)
 	_pl_quiet = false
+	_pl_lock.lock()
+	_pl_unfinished -= 1
+	_pl_lock.unlock()
 	if bg:
 		loadingText = _pl_hold_text
 	elif button != null and miss == []:
@@ -291,6 +342,7 @@ func _on_css_packet_received(packet_name):
 
 func _on_network_match_locked_in(match_data):
 	_pl_cancel_bg()
+	_pl_wait_worker()
 	._on_network_match_locked_in(match_data)
 
 
