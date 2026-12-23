@@ -5,17 +5,20 @@ var mode_override = 0
 var ev_lock = Mutex.new()
 func _ev(e):
 	ev_lock.lock(); events.append(e); ev_lock.unlock()
-func loadListChar(index, hideName = false):
+func _init():
+	bttContainer = Control.new()
+	importWarningLabel = Label.new()
+func net_isCharacterAvailable(_name):
+	return true
+func _prepare_list_char(index, hideName = false):
 	currentlyLoading = true
-	loadingLabel_start()
 	_ev(["start", index, _pl_bg_running])
 	loadingText = "progress " + str(index)
 	OS.delay_msec(150)
 	curFighter = "F" + str(index)
-	loadedChars.append(curFighter)
 	return []
 func _instance_loaded_char(p, c, f):
-	return null
+	return null if f in loadedChars else PackedScene.new()
 func _on_button_mouse_entered(button):
 	pass
 func _should_warn_texture_cap(button, capped):

@@ -35,7 +35,8 @@ func _idle(delta):
 	match step:
 		0:
 			# while the first background job runs, the UI must not be locked
-			if t > 0.06:
+			if t > 0.06 and not cs.events.empty():
+				OS.delay_msec(20) # past the load's own label text
 				cs._process(0.016)
 				check(cs._pl_bg_running, "a background job is running")
 				check(not cs.currentlyLoading, "buttons stay clickable during a background load")
@@ -58,7 +59,7 @@ func _idle(delta):
 				check(sel == [6], "only the clicked character got selected")
 				check(not cs.currentlyLoading, "buttons unlocked when all loads finished")
 				check(cs.loadingLabel.percent_visible >= 0.99, "label shown for the pick, untouched by preloads")
-				check(cs._pl_bg_fighters.empty(), "no background finishes left over")
+				check(cs._pl_unfinished == 0 and cs._load_finishes_pending == 0, "no background finishes left over")
 				var h = cs._pl_read_json(cs.PL_HISTORY, {}).get("picks", [])
 				check(h.size() == 11 and h[10] == cs._pl_key(6), "pick of char 6 recorded in history")
 				# click a preloaded character: should be instant (already loaded)
@@ -95,6 +96,19 @@ func _idle(delta):
 			if cs.loads_settled():
 				var s = starts()
 				check(s.size() == 2 and s[1] == 2, "replay load runs right after the current job with preloads dropped, got " + str(s))
+				# the game numbers each click: a load whose click was replaced must not be selected
+				cs.events.clear()
+				cs.loadedChars.clear()
+				cs._selection_request = 2
+				cs.callv("start_char_load", [4, false, btn(4), 1])
+				cs.callv("start_char_load", [5, false, btn(5), 2])
+				step = 7; t = 0
+		7:
+			if cs.loads_settled():
+				var sel = []
+				for e in cs.events:
+					if e[0] == "selected": sel.append(e[1])
+				check(starts() == [4, 5] and sel == [5], "takes the game's click number and selects only the newest click, got " + str(sel))
 				if cs.loadThread != null:
 					cs.loadThread.wait_to_finish()
 				print("TEST RESULT ", "PASS" if fails.empty() else "FAIL " + str(fails))

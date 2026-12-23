@@ -6,6 +6,14 @@ Custom characters in **Your Only Move Is HUSTLE** load when you click them, so p
 
 ## Install
 
+1. Download **[_CharPreload.zip](https://github.com/lopezey/CharacterPreload/releases/latest/download/_CharPreload.zip)** from the [latest release](https://github.com/lopezey/CharacterPreload/releases/latest). Don't unzip it.
+2. Put it in the game's `mods` folder (for Steam: `steamapps/common/YourOnlyMoveIsHUSTLE/mods`).
+3. Turn mods on in the game and restart it.
+
+You'll need to download new versions yourself.
+
+### From source
+
 1. Build the zip: `python tools/pack_mod.py` (creates `_CharPreload.zip`), or zip the `_CharPreload` folder yourself so the zip contains the folder.
 2. Put `_CharPreload.zip` in the game's `mods` folder (for Steam: `steamapps/common/YourOnlyMoveIsHUSTLE/mods`).
 3. Turn mods on in the game and restart it.
@@ -18,7 +26,7 @@ Custom characters in **Your Only Move Is HUSTLE** load when you click them, so p
 - **Your clicks come first.** A click only waits for the one character already loading, then runs ahead of the rest of the queue. The buttons stay clickable while preloads run, and the loading label only shows your own picks.
 - **Memory limit.** A loaded character stays in video memory until the game closes, and big rosters add up fast (one 65-character roster came to about 11 GB of textures). Before preloading a character, the mod reads its texture and audio sizes from its cache file and stops once this session's characters reach the limit. Your clicks always load, and count toward the limit.
 - **Only cached characters.** Characters you've never loaded before aren't preloaded in the background. Pick each once and it's eligible from then on.
-- **Stays out of the way.** Background loads are dropped before anything that waits on the loading thread: starting a match, leaving the screen, loading a replay, or quitting.
+- **Stays out of the way.** Background loads are dropped before anything that waits on the loading thread: starting a match, leaving the screen, loading a replay, or quitting. If you quit during a load, the game closes once that load finishes.
 - **Smarter cache cleanup.** When the game marks a character cache as broken (the red "[!] Broken imports" warning or a "(broken)" portrait), the mod deletes just that cache at the next launch, before the game opens it. Healthy caches stay, so you don't need a mod that wipes every cache on exit.
 
 ## Mod Options
@@ -36,6 +44,7 @@ It's client-side, so your opponent doesn't need it. It doesn't preload in online
 
 ## Compatibility notes
 
+- Tested on game version 1.11.5. The mod replaces part of the game's character loading, so a game update can break it: if custom characters stop loading, turn it off and check for a new version.
 - Built on Char Loader (built into the game): it replaces the character select's load queue (`start_char_load`, `_load_queue_worker`), and works with character mods that call `addCustomChar`.
 - Chain-extends the character select screen with other mods, such as Your Only Select and Character Codex.
 - Replaces CacheReset: turn that mod off, or it will still delete every cache on exit.
